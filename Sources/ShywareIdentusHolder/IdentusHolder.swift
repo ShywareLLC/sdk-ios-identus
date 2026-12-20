@@ -141,6 +141,11 @@ public final class IdentusHolder: @unchecked Sendable {
         try await agent.edgeAgent.verifiableCredentials().first().await()
     }
 
+    /// Whether this holder keeps a credential from `issuer` (any issuer when nil).
+    public func holdsCredential(issuer: String?) async throws -> Bool {
+        try await credentials().contains { issuer == nil || $0.issuer == issuer }
+    }
+
     /// Accepts a connectionless credential offer and waits for the credential.
     @discardableResult
     public func acceptOffer(_ invitationURL: String, timeout: Duration = .seconds(120)) async throws -> Credential {
