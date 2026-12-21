@@ -1,3 +1,4 @@
+import CoreData
 import XCTest
 @testable import ShywareIdentusHolder
 
@@ -18,7 +19,14 @@ final class IdentusHolderTests: XCTestCase {
     }
 
     func testStoragePathsAreTenantScoped() {
-        XCTAssertTrue(IdentusHolder.storeURL(tenant: "bigglom").path.hasSuffix("shyware_identus/bigglom.sqlite"))
+        XCTAssertTrue(IdentusHolder.storeURL(tenant: "bigglom").path.hasSuffix("Application Support/shyware_identus_bigglom.sqlite"))
         XCTAssertEqual(IdentusHolder.keychainService(tenant: "bigglom"), "com.shyware.identus.bigglom")
+    }
+
+    // The crash in Big Glom 2026-12-21: Pluto was handed the store path as its model path.
+    func testModelCopyLoadsAsCoreDataModel() throws {
+        let url = try IdentusHolder.modelURL(tenant: "uitest")
+        XCTAssertEqual(url.lastPathComponent, "shyware_identus_uitest.momd")
+        XCTAssertNotNil(NSManagedObjectModel(contentsOf: url))
     }
 }

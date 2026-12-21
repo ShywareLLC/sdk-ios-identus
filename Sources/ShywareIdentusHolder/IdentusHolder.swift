@@ -16,7 +16,8 @@
 // the device credential goes, the person verifies with Didit again and gets
 // a new credential; the old one is revoked.
 //
-// Storage: a Core Data store at storeURL(tenant:) and Keychain items under
+// Storage: a Core Data store at storeURL(tenant:) (Application Support/
+// shyware_identus_<tenant>.sqlite) and Keychain items under
 // keychainService(tenant:). erase(tenant:) removes both; call it from a
 // ShywareWipe.erase step after revoking the credential.
 //
@@ -38,6 +39,7 @@ public enum IdentusHolderError: Error, LocalizedError {
     case notAnOffer
     case notARequest
     case badMediatorInvitation
+    case missingModel
 
     public var errorDescription: String? {
         switch self {
@@ -46,6 +48,7 @@ public enum IdentusHolderError: Error, LocalizedError {
         case .notAnOffer: "That link isn't a credential offer."
         case .notARequest: "That link isn't a proof request."
         case .badMediatorInvitation: "The mediator's invitation couldn't be read."
+        case .missingModel: "The wallet's data model is missing from the app bundle."
         }
     }
 }
@@ -56,19 +59,42 @@ public final class IdentusHolder: @unchecked Sendable {
 
     // MARK: Storage locations (for the wipe)
 
+    /// Pluto names its store after the Core Data model's file and keeps it in
+    /// Application Support, so the holder loads Pluto's model from a copy named
+    /// for the tenant.
+    static func storeName(tenant: String) -> String { "shyware_identus_\(tenant)" }
+
     public static func storeURL(tenant: String) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("shyware_identus", isDirectory: true).appendingPathComponent("\(tenant).sqlite")
+        return base.appendingPathComponent("\(storeName(tenant: tenant)).sqlite")
+    }
+
+    /// Pluto's Core Data model, copied to `<storeName>.momd` (refreshed on every start).
+    static func modelURL(tenant: String) throws -> URL {
+        let fm = FileManager.default
+        let candidates = ([Bundle.main] + Bundle.allBundles + Bundle.allFrameworks).compactMap(\.resourceURL)
+        guard let source = candidates.lazy
+            .map({ $0.appendingPathComponent("EdgeAgentSDK_Pluto.bundle/PrismPluto.momd") })
+            .first(where: { fm.fileExists(atPath: $0.path) })
+        else { throw IdentusHolderError.missingModel }
+        let dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("shyware_identus_models", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent("\(storeName(tenant: tenant)).momd")
+        if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+        try fm.copyItem(at: source, to: dest)
+        return dest
     }
 
     public static func keychainService(tenant: String) -> String { "com.shyware.identus.\(tenant)" }
 
     /// Erases the holder's store and Keychain items for `tenant`. Stop the holder first.
     public static func erase(tenant: String) throws {
-        let dir = storeURL(tenant: tenant).deletingLastPathComponent()
+        let store = storeURL(tenant: tenant)
+        let dir = store.deletingLastPathComponent()
         let fm = FileManager.default
         if let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
-            for file in files where file.lastPathComponent.hasPrefix("\(tenant).sqlite") { try fm.removeItem(at: file) }
+            for file in files where file.lastPathComponent.hasPrefix(store.lastPathComponent) { try fm.removeItem(at: file) }
         }
         let status = SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: keychainService(tenant: tenant)] as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
@@ -110,7 +136,7 @@ public final class IdentusHolder: @unchecked Sendable {
         let castor = CastorImpl(apollo: apollo, resolvers: [TenantPrismResolver(base: resolverURL)])
         try FileManager.default.createDirectory(at: storeURL(tenant: tenant).deletingLastPathComponent(), withIntermediateDirectories: true)
         let pluto = PlutoBuilder(setup: .init(
-            coreDataSetup: .init(modelPath: .storeURL(storeURL(tenant: tenant)), storeType: .persistent),
+            coreDataSetup: .init(modelPath: .storeURL(try modelURL(tenant: tenant)), storeType: .persistent),
             keychainService: keychainService(tenant: tenant)
         )).build()
         let pollux = PolluxBuilder(pluto: pluto, castor: castor).build()
